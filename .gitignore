@@ -1,7 +1,11 @@
-# sbt
-lib_managed
-project/project
+# Gradle
+.gradle
+build
+
+# sbt (legacy)
 target
+
+# Build server / IDE
 .bsp
 
 # Worksheets (Eclipse or IntelliJ)

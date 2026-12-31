@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build (JDK 21)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Tags are needed: the project version is derived from `git describe`.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/wrapper-validation@v6
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Compile, test and format check
+        run: ./gradlew --configuration-cache build shadowJar
+
+      - name: Verify assembly jar
+        run: |
+          set -euo pipefail
+          JAR=build/libs/satiator-rings-cli-assembly.jar
+          test -f "$JAR"
+          ls -lh "$JAR"
+
+          # sbt-assembly discarded module descriptors; the jar must stay JPMS-clean.
+          if unzip -l "$JAR" | grep -q 'module-info\.class'; then
+            echo "::error::module-info.class found in $JAR"
+            exit 1
+          fi
+
+          # Service providers must be merged, not deduplicated away.
+          for service in \
+            javax.imageio.spi.ImageReaderSpi \
+            javax.imageio.spi.ImageWriterSpi \
+            org.slf4j.spi.SLF4JServiceProvider
+          do
+            unzip -p "$JAR" "META-INF/services/$service" > /dev/null
+          done
+
+          # -release:8 must keep the bytecode readable by old JVMs.
+          major=$(javap -verbose -cp "$JAR" com.owlandrews.satiator.rings.cli.App \
+            | awk '/major version/ { print $3 }')
+          echo "classfile major version: $major"
+          test "$major" = "52"
+
+      - name: Record version
+        run: |
+          ./gradlew -q --console=plain properties \
+            | grep -E '^(version|group):' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: satiator-rings-cli-assembly
+          path: build/libs/satiator-rings-cli-assembly.jar
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test (Java ${{ matrix.java }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The CLI claims to run on old JVMs; prove it on the oldest one its
+        # dependencies (logback 1.4.x) support, and on the current LTS.
+        java: ["11", "21"]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: satiator-rings-cli-assembly
+          path: dist
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+
+      - name: Run the CLI
+        run: |
+          set -euo pipefail
+          # decline writes its help text to stderr, so capture both streams.
+          java -jar dist/satiator-rings-cli-assembly.jar --help 2>&1 | tee help.txt
+          grep -q 'satiator-rings-cli upload' help.txt
