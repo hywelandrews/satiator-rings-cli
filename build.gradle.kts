@@ -1,5 +1,7 @@
 import com.palantir.gradle.gitversion.VersionDetails
 import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.bundling.Zip
 import org.gradle.api.tasks.scala.ScalaCompile
 import org.gradle.api.tasks.testing.AbstractTestTask
 
@@ -109,4 +111,34 @@ tasks.shadowJar {
     filesNotMatching("META-INF/services/**") {
         duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     }
+}
+
+// *****************************************************************************
+// Reproducible release bundle
+// *****************************************************************************
+
+// Constant entry timestamps and a stable entry order, so rebuilding the same commit
+// produces byte-identical jars on any machine.
+tasks.withType<AbstractArchiveTask>().configureEach {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
+// The release zip the README documents: the `satiator-rings` launcher next to the
+// assembly jar, plus the license. Permissions are pinned instead of inherited from the
+// build machine, which together with the ordering/timestamps above makes it reproducible.
+val releaseZip by tasks.registering(Zip::class) {
+    group = "distribution"
+    description = "Builds the reproducible satiator-rings-cli.zip release bundle."
+    dependsOn(tasks.shadowJar)
+
+    archiveFileName = "satiator-rings-cli.zip"
+    destinationDirectory = layout.buildDirectory.dir("release")
+
+    filePermissions { unix("0644") }
+    dirPermissions { unix("0755") }
+
+    from(tasks.shadowJar)
+    from("satiator-rings") { filePermissions { unix("0755") } }
+    from("LICENSE", "NOTICE", "README.md")
 }

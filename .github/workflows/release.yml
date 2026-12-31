@@ -38,7 +38,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build
-        run: ./gradlew --configuration-cache build shadowJar
+        run: ./gradlew --configuration-cache build releaseZip
 
       - name: Verify the build version matches the tag
         run: |
@@ -78,24 +78,50 @@ jobs:
           echo "classfile major version: $major"
           test "$major" = "52"
 
-      - name: Package the release bundle
+      - name: Verify the release bundle
         run: |
           set -euo pipefail
-          # Layout the `satiator-rings` launcher expects: the jar sits next to it.
-          mkdir -p dist
-          cp build/libs/satiator-rings-cli-assembly.jar dist/
-          cp satiator-rings LICENSE NOTICE README.md dist/
-          chmod +x dist/satiator-rings
-          ( cd dist && zip -q -X satiator-rings-cli.zip satiator-rings satiator-rings-cli-assembly.jar \
-              LICENSE NOTICE README.md )
-          ls -lh dist
+          ZIP=build/release/satiator-rings-cli.zip
+          test -f "$ZIP"
+          ls -lh "$ZIP"
+
+          # Fixed layout: the bundle is the README's unzip-anywhere drop.
+          expected=$(printf '%s\n' LICENSE NOTICE README.md satiator-rings satiator-rings-cli-assembly.jar | sort)
+          actual=$(unzip -Z1 "$ZIP" | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::unexpected bundle contents:"; echo "$actual"; exit 1
+          fi
+
+          sha256sum "$ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the bundle is reproducible
+        run: |
+          set -euo pipefail
+          # Rebuild from scratch, in a different directory layout, and demand identical bytes:
+          # constant timestamps and stable entry order must make the result machine-independent.
+          before=$(sha256sum build/release/satiator-rings-cli.zip build/libs/satiator-rings-cli-assembly.jar)
+          cp build/release/satiator-rings-cli.zip "$RUNNER_TEMP/first.zip"
+
+          ./gradlew --no-daemon clean releaseZip
+
+          after=$(sha256sum build/release/satiator-rings-cli.zip build/libs/satiator-rings-cli-assembly.jar)
+          if [ "$before" != "$after" ]; then
+            echo "::error::the release bundle is not reproducible"
+            echo "::error::first build:"; echo "$before"
+            echo "::error::second build:"; echo "$after"
+            exit 1
+          fi
+          echo "reproducible: $(echo "$after" | head -1)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Smoke test the packaged CLI
         run: |
           set -euo pipefail
+          # Run the launcher from the unzipped bundle, exactly as the README instructs.
+          rm -rf dist && mkdir dist
+          unzip -q build/release/satiator-rings-cli.zip -d dist
           cd dist
           # decline writes its help text to stderr, so capture both streams.
-          java -jar satiator-rings-cli-assembly.jar --help 2>&1 | tee help.txt
+          ./satiator-rings --help 2>&1 | tee help.txt
           grep -q 'satiator-rings-cli upload' help.txt
 
       - name: Publish the release
@@ -112,11 +138,11 @@ jobs:
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             # Re-run of an existing release: replace the assets.
             gh release upload "$TAG" --clobber --repo "$GITHUB_REPOSITORY" \
-              dist/satiator-rings-cli-assembly.jar dist/satiator-rings-cli.zip
+              build/release/satiator-rings-cli.zip build/libs/satiator-rings-cli-assembly.jar
           else
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "$TAG" --verify-tag --generate-notes "${prerelease[@]}" \
-              dist/satiator-rings-cli-assembly.jar dist/satiator-rings-cli.zip
+              build/release/satiator-rings-cli.zip build/libs/satiator-rings-cli-assembly.jar
           fi
 
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
