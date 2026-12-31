@@ -5,7 +5,7 @@ import cats.effect.IO
 import java.io.File
 import java.nio.channels.Channels
 import java.nio.file.{ Files, Path }
-import scala.util.{ Failure, Success, Try }
+import scala.util.{ Failure, Success, Try, Using }
 
 case class CDImage(path: Path, ipBin: IpBin)
 
@@ -27,32 +27,47 @@ trait CDImageOps {
 class CDImageBin extends CDImageOps {
 
   private val validHardwareId = "SEGA SEGASATURN"
+  private val headerReadSize  = 256
+  private val minHeaderBytes  = 90
 
   override def open(file: File): Try[CDImage] = {
     val path = file.toPath
 
-    val load = Try(Files.newByteChannel(path)).map(Channels.newInputStream)
+    Using.Manager { use =>
+      val channel   = use(Files.newByteChannel(path))
+      val inputFile = use(Channels.newInputStream(channel))
+      val buffer    = new Array[Byte](headerReadSize)
+      var offset    = 0
+      var eof       = false
+      while (offset < buffer.length && !eof) {
+        val read = inputFile.read(buffer, offset, buffer.length - offset)
+        if (read == -1) eof = true
+        else offset += read
+      }
 
-    val possibleCdImage = for {
-      inputFile <- load
-      imageData     = Iterator.continually(inputFile.read()).take(256).toArray
-      hardwareId    = imageData.slice(16, 32).map(_.toChar).mkString.trim
-      makerId       = imageData.slice(33, 47).map(_.toChar).mkString.trim
-      productNumber = imageData.slice(48, 58).map(_.toChar).mkString.trim
-      version       = imageData.slice(59, 64).map(_.toChar).mkString.trim
-      area          = imageData.slice(80, 90).map(_.toChar).mkString.trim
-      _             = inputFile.close()
-    } yield CDImage(path, IpBin(hardwareId, makerId, productNumber, version, area))
-
-    possibleCdImage.flatMap { in =>
-      if (in.ipBin.hardwareId == validHardwareId) Success(in)
-      else
+      if (offset < minHeaderBytes) {
         Failure(
           new IllegalArgumentException(
-            s"Invalid sega saturn binary image, found incorrect hardware Id: ${in.ipBin.hardwareId}"
+            s"Invalid sega saturn binary image ${file.getName}, expected at least $minHeaderBytes bytes but read $offset"
           )
         )
-    }
+      } else {
+        val imageData     = buffer.take(offset)
+        val hardwareId    = imageData.slice(16, 32).map(b => (b & 0xff).toChar).mkString.trim
+        val makerId       = imageData.slice(33, 47).map(b => (b & 0xff).toChar).mkString.trim
+        val productNumber = imageData.slice(48, 58).map(b => (b & 0xff).toChar).mkString.trim
+        val version       = imageData.slice(59, 64).map(b => (b & 0xff).toChar).mkString.trim
+        val area          = imageData.slice(80, 90).map(b => (b & 0xff).toChar).mkString.trim
+        if (hardwareId == validHardwareId)
+          Success(CDImage(path, IpBin(hardwareId, makerId, productNumber, version, area)))
+        else
+          Failure(
+            new IllegalArgumentException(
+              s"Invalid sega saturn binary image, found incorrect hardware Id: $hardwareId"
+            )
+          )
+      }
+    }.flatten
   }
 }
 

@@ -9,6 +9,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import scala.util.{ Failure, Success, Try }
 
 trait BoxArt {
   def open(file: File): Image
@@ -34,13 +35,32 @@ object BoxArt {
       files <- IO(getFiles(new File(folder), List.empty[File]))
       _ <- IO(
         App.logger
-          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG")
+          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG / TGA")
       )
-    } yield files.collect {
-      case jpg if jpg.getName.endsWith(".jpg")    => jpg.getName  -> boxArtDefault.open(jpg)
-      case jpeg if jpeg.getName.endsWith(".jpeg") => jpeg.getName -> boxArtDefault.open(jpeg)
-      case png if png.getName.endsWith(".png")    => png.getName  -> boxArtDefault.open(png)
-    }.toMap
+    } yield files
+      .collect {
+        case jpg if jpg.getName.endsWith(".jpg")    => jpg.getName  -> openCover(jpg)
+        case jpeg if jpeg.getName.endsWith(".jpeg") => jpeg.getName -> openCover(jpeg)
+        case png if png.getName.endsWith(".png")    => png.getName  -> openCover(png)
+        case tga if tga.getName.endsWith(".tga")    => tga.getName  -> openCover(tga)
+      }
+      .collect { case (name, Some(image)) => name -> image }
+      .toMap
+
+  // ImageIO.read returns null for corrupt or unsupported files and can throw on malformed
+  // streams; either way a single bad cover must not abort the whole scan.
+  private def openCover(file: File): Option[Image] =
+    Try(Option(boxArtDefault.open(file))) match {
+      case Success(Some(image)) => Some(image)
+      case Success(None) =>
+        App.logger.warn(
+          s"Unable to open cover image ${file.getName}: unsupported or corrupt image"
+        )
+        None
+      case Failure(error) =>
+        App.logger.warn(s"Unable to open cover image ${file.getName}: ${error.getMessage}")
+        None
+    }
 
   def exists(path: Path): Boolean = binPathToBoxFile(path).exists()
 
@@ -73,7 +93,7 @@ object BoxArt {
   }
 
   def getFiles(dir: File, fileList: List[File]): List[File] = {
-    val tmp = dir.listFiles().toList
+    val tmp = Option(dir.listFiles()).toList.flatten
     val res =
       for (f <- tmp)
         yield
