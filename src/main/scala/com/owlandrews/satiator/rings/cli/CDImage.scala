@@ -26,9 +26,29 @@ trait CDImageOps {
 
 class CDImageBin extends CDImageOps {
 
-  private val validHardwareId = "SEGA SEGASATURN"
-  private val headerReadSize  = 256
-  private val minHeaderBytes  = 90
+  private val validHardwareId      = "SEGA SEGASATURN"
+  private val headerReadSize       = 256
+  private val minHeaderBytes       = 90
+  private val rawSectorHeaderBytes = 16
+  // 2352-byte raw sector images (.bin/.img) prepend a 16-byte sync/header before IP.BIN,
+  // whereas 2048-byte cooked .iso images begin with IP.BIN at byte 0. Try raw first.
+  private val ipBinBaseOffsets = List(rawSectorHeaderBytes, 0)
+
+  private def readField(imageData: Array[Byte], from: Int, until: Int): String =
+    imageData.slice(from, until).map(b => (b & 0xff).toChar).mkString.trim
+
+  private def parseAtBase(path: Path, imageData: Array[Byte], base: Int): Option[CDImage] = {
+    val hardwareId = readField(imageData, base, base + 16)
+    if (hardwareId == validHardwareId) {
+      val makerId       = readField(imageData, base + 17, base + 31)
+      val productNumber = readField(imageData, base + 32, base + 42)
+      val version       = readField(imageData, base + 43, base + 48)
+      val area          = readField(imageData, base + 64, base + 74)
+      Some(CDImage(path, IpBin(hardwareId, makerId, productNumber, version, area)))
+    } else {
+      None
+    }
+  }
 
   override def open(file: File): Try[CDImage] = {
     val path = file.toPath
@@ -52,20 +72,22 @@ class CDImageBin extends CDImageOps {
           )
         )
       } else {
-        val imageData     = buffer.take(offset)
-        val hardwareId    = imageData.slice(16, 32).map(b => (b & 0xff).toChar).mkString.trim
-        val makerId       = imageData.slice(33, 47).map(b => (b & 0xff).toChar).mkString.trim
-        val productNumber = imageData.slice(48, 58).map(b => (b & 0xff).toChar).mkString.trim
-        val version       = imageData.slice(59, 64).map(b => (b & 0xff).toChar).mkString.trim
-        val area          = imageData.slice(80, 90).map(b => (b & 0xff).toChar).mkString.trim
-        if (hardwareId == validHardwareId)
-          Success(CDImage(path, IpBin(hardwareId, makerId, productNumber, version, area)))
-        else
-          Failure(
-            new IllegalArgumentException(
-              s"Invalid sega saturn binary image, found incorrect hardware Id: $hardwareId"
+        val imageData = buffer.take(offset)
+        val matched = ipBinBaseOffsets.iterator
+          .map(base => parseAtBase(path, imageData, base))
+          .collectFirst { case Some(cdImage) => cdImage }
+
+        matched match {
+          case Some(cdImage) => Success(cdImage)
+          case None =>
+            val rawHardwareId =
+              readField(imageData, rawSectorHeaderBytes, rawSectorHeaderBytes + 16)
+            Failure(
+              new IllegalArgumentException(
+                s"Invalid sega saturn binary image, found incorrect hardware Id: $rawHardwareId"
+              )
             )
-          )
+        }
       }
     }.flatten
   }
@@ -88,15 +110,14 @@ object CDImages {
         App.logger
           .info(s"Found ${files.length} images, loading IP.BIN...")
       )
-    } yield files.collect {
-      case bin if bin.getName.endsWith(".bin") =>
-        (cdImageBin.open(bin) match {
-          case s @ Success(_) => s
-          case x @ Failure(error) =>
-            App.logger.warn(s"Unable to open file ${bin.getName} ${error.getMessage}")
-            x
-        }).toOption
-    }.flatten
+    } yield files.flatMap { imageFile =>
+      (cdImageBin.open(imageFile) match {
+        case s @ Success(_) => s
+        case x @ Failure(error) =>
+          App.logger.warn(s"Unable to open file ${imageFile.getName} ${error.getMessage}")
+          x
+      }).toOption
+    }
 
   def getFiles(dir: File, fileList: List[File]): List[File] = {
     val tmp = Option(dir.listFiles()).toList.flatten
