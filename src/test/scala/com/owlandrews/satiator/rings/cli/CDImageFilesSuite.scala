@@ -66,28 +66,35 @@ class CDImageFilesSuite extends FunSuite with TempDirSupport {
     }
   }
 
-  test("CDImages.open over a mixed folder yields only valid .bin entries") {
+  test("CDImages.open parses every supported format in a mixed folder") {
     withTempDir("cdimage-files-") { dir =>
-      val validBin = dir.resolve("saturn.bin")
-      writeValidBin(validBin, "MK-81009")
+      val bin = dir.resolve("saturn.bin")
+      val img = dir.resolve("saturn.img")
+      val iso = dir.resolve("saturn.iso")
+      writeValidBin(bin, "MK-81009")
+      writeValidBin(img, "T-8101G")
+      writeValidCookedIso(iso, "GS-9001", "J")
       Files.write(dir.resolve("saturn.cue"), Array.emptyByteArray)
-      Files.write(dir.resolve("other.img"), Array.emptyByteArray)
-      Files.write(dir.resolve("other.iso"), Array.emptyByteArray)
       Files.write(dir.resolve("notes.txt"), Array.emptyByteArray)
 
       val opened = CDImages.open(dir.toString).unsafeRunSync()
-      assertEquals(opened.map(_.path), List(validBin))
-      assertEquals(opened.map(_.ipBin.productNumber), List("MK-81009"))
+      assertEquals(opened.map(_.path).toSet, Set(bin, img, iso))
+      assertEquals(
+        opened.map(_.ipBin.productNumber).toSet,
+        Set("MK-81009", "T-8101G", "GS-9001")
+      )
     }
   }
 
-  test("CDImages.open on a folder containing only .img and .iso yields an empty list") {
+  test("CDImages.open on a folder containing only .img and .iso parses both") {
     withTempDir("cdimage-files-") { dir =>
-      Files.write(dir.resolve("disc1.img"), Array.emptyByteArray)
-      Files.write(dir.resolve("disc2.iso"), Array.emptyByteArray)
+      val img = dir.resolve("disc1.img")
+      val iso = dir.resolve("disc2.iso")
+      writeValidBin(img, "MK-81009")
+      writeValidCookedIso(iso, "GS-9001", "J")
 
       val opened = CDImages.open(dir.toString).unsafeRunSync()
-      assertEquals(opened, List.empty[CDImage])
+      assertEquals(opened.map(_.path).toSet, Set(img, iso))
     }
   }
 
