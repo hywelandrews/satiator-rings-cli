@@ -1,0 +1,124 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      # Needed to create the GitHub release and upload its assets.
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history and tags: the project version is derived from `git describe`,
+          # and the release notes need the previous tag.
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/wrapper-validation@v6
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build
+        run: ./gradlew --configuration-cache build shadowJar
+
+      - name: Verify the build version matches the tag
+        run: |
+          set -euo pipefail
+          version=$(./gradlew -q --console=plain properties | awk -F': ' '/^version:/ { print $2 }')
+          expected=${TAG#v}
+          echo "tag=$TAG version=$version"
+          if [ "$version" != "$expected" ]; then
+            echo "::error::fail-fast: the tag says '$expected' but the build produced '$version'."
+            echo "::error::The release is published at the tag's commit, so this normally means the"
+            echo "::error::tag is not an ancestor of HEAD or the working tree is dirty."
+            exit 1
+          fi
+
+      - name: Verify assembly jar
+        run: |
+          set -euo pipefail
+          JAR=build/libs/satiator-rings-cli-assembly.jar
+          test -f "$JAR"
+          ls -lh "$JAR"
+
+          if unzip -l "$JAR" | grep -q 'module-info\.class'; then
+            echo "::error::module-info.class found in $JAR"
+            exit 1
+          fi
+
+          for service in \
+            javax.imageio.spi.ImageReaderSpi \
+            javax.imageio.spi.ImageWriterSpi \
+            org.slf4j.spi.SLF4JServiceProvider
+          do
+            unzip -p "$JAR" "META-INF/services/$service" > /dev/null
+          done
+
+          major=$(javap -verbose -cp "$JAR" com.owlandrews.satiator.rings.cli.App \
+            | awk '/major version/ { print $3 }')
+          echo "classfile major version: $major"
+          test "$major" = "52"
+
+      - name: Package the release bundle
+        run: |
+          set -euo pipefail
+          # Layout the `satiator-rings` launcher expects: the jar sits next to it.
+          mkdir -p dist
+          cp build/libs/satiator-rings-cli-assembly.jar dist/
+          cp satiator-rings LICENSE NOTICE README.md dist/
+          chmod +x dist/satiator-rings
+          ( cd dist && zip -q -X satiator-rings-cli.zip satiator-rings satiator-rings-cli-assembly.jar \
+              LICENSE NOTICE README.md )
+          ls -lh dist
+
+      - name: Smoke test the packaged CLI
+        run: |
+          set -euo pipefail
+          cd dist
+          # decline writes its help text to stderr, so capture both streams.
+          java -jar satiator-rings-cli-assembly.jar --help 2>&1 | tee help.txt
+          grep -q 'satiator-rings-cli upload' help.txt
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          prerelease=()
+          # v0.0.4-rc1 style tags are published as pre-releases.
+          case "$TAG" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            # Re-run of an existing release: replace the assets.
+            gh release upload "$TAG" --clobber --repo "$GITHUB_REPOSITORY" \
+              dist/satiator-rings-cli-assembly.jar dist/satiator-rings-cli.zip
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" --verify-tag --generate-notes "${prerelease[@]}" \
+              dist/satiator-rings-cli-assembly.jar dist/satiator-rings-cli.zip
+          fi
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url,assets \
+            --jq '"\(.url)\n" + (.assets[] | "  \(.name) (\(.size) bytes)")' \
+            >> "$GITHUB_STEP_SUMMARY"
