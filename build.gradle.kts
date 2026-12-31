@@ -121,7 +121,7 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 // The release zip the README documents: the `satiator-rings` launcher next to the
 // assembly jar, plus the license. Permissions are pinned instead of inherited from the
 // build machine, which together with the ordering/timestamps above makes it reproducible.
-val releaseZip by tasks.registering(Zip::class) {
+val releaseZip = tasks.register<Zip>("releaseZip") {
     group = "distribution"
     description = "Builds the reproducible satiator-rings-cli.zip release bundle."
     dependsOn(tasks.shadowJar)
