@@ -22,7 +22,7 @@ group = "com.owlandrews"
 // Replacement for sbt-dynver: `<tag>` on a clean tag, `<tag>_<distance>_<hash>` ahead of one,
 // `0.0.3_<hash>` when there are no tags and `0.0.3_nogit` outside a git checkout.
 // `_` is the separator because the default `+` is not compatible with docker tags.
-val baseVersion = "0.0.3"
+val baseVersion = "0.0.5"
 
 val git = runCatching {
     (extra["versionDetails"] as groovy.lang.Closure<*>).call() as VersionDetails
