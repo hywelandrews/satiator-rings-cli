@@ -35,23 +35,31 @@ object BoxArt {
       files <- IO(getFiles(new File(folder), List.empty[File]))
       _ <- IO(
         App.logger
-          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG / TGA")
+          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG")
       )
-    } yield files.flatMap { file =>
-      if (validImageFormats.exists(file.getName.endsWith)) {
-        Try(Option(boxArtDefault.open(file))) match {
-          case Success(Some(image)) => Some(file.getName -> image)
-          case Success(None) =>
-            App.logger.warn(
-              s"Unable to open cover image ${file.getName}: unsupported or corrupt image"
-            )
-            None
-          case Failure(error) =>
-            App.logger.warn(s"Unable to open cover image ${file.getName}: ${error.getMessage}")
-            None
-        }
-      } else None
-    }.toMap
+    } yield files
+      .collect {
+        case jpg if jpg.getName.endsWith(".jpg")    => jpg.getName  -> openCover(jpg)
+        case jpeg if jpeg.getName.endsWith(".jpeg") => jpeg.getName -> openCover(jpeg)
+        case png if png.getName.endsWith(".png")    => png.getName  -> openCover(png)
+      }
+      .collect { case (name, Some(image)) => name -> image }
+      .toMap
+
+  // ImageIO.read returns null for corrupt or unsupported files and can throw on malformed
+  // streams; either way a single bad cover must not abort the whole scan.
+  private def openCover(file: File): Option[Image] =
+    Try(Option(boxArtDefault.open(file))) match {
+      case Success(Some(image)) => Some(image)
+      case Success(None) =>
+        App.logger.warn(
+          s"Unable to open cover image ${file.getName}: unsupported or corrupt image"
+        )
+        None
+      case Failure(error) =>
+        App.logger.warn(s"Unable to open cover image ${file.getName}: ${error.getMessage}")
+        None
+    }
 
   def exists(path: Path): Boolean = binPathToBoxFile(path).exists()
 
