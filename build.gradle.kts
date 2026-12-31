@@ -63,8 +63,8 @@ dependencies {
     implementation("ch.qos.logback:logback-classic:1.6.10")
     implementation("com.typesafe.scala-logging:scala-logging_2.13:3.9.6")
 
-    testImplementation("org.scalameta:munit_2.13:0.7.29")
-    testImplementation("org.scalameta:munit-scalacheck_2.13:0.7.29")
+    testImplementation("org.scalameta:munit_2.13:1.3.6")
+    testImplementation("org.scalameta:munit-scalacheck_2.13:1.3.1")
 }
 
 application {
