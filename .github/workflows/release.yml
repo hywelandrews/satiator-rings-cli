@@ -40,6 +40,30 @@ jobs:
       - name: Build
         run: ./gradlew --configuration-cache build releaseZip
 
+      - name: Assert tests actually ran
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(build/test-results/test/*.xml)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::No test result XML files found in build/test-results/test/"
+            exit 1
+          fi
+          total=$(awk '
+            /<testsuite / {
+              if (match($0, /tests="[0-9]+"/)) {
+                s = substr($0, RSTART + 7, RLENGTH - 8)
+                sum += s + 0
+              }
+            }
+            END { print sum + 0 }
+          ' "${files[@]}")
+          echo "Executed tests: $total"
+          if [ "$total" -le 0 ]; then
+            echo "::error::Expected > 0 executed tests, got $total"
+            exit 1
+          fi
+
       - name: Verify the build version matches the tag
         run: |
           set -euo pipefail

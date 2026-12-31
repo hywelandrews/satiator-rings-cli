@@ -3,7 +3,6 @@ import org.gradle.api.file.DuplicatesStrategy
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
 import org.gradle.api.tasks.bundling.Zip
 import org.gradle.api.tasks.scala.ScalaCompile
-import org.gradle.api.tasks.testing.AbstractTestTask
 
 // *****************************************************************************
 // Build settings
@@ -88,11 +87,6 @@ tasks.withType<ScalaCompile>().configureEach {
         // derive it from the JDK 21 toolchain.
         "-release:8",
     )
-}
-
-// The project has no tests yet; Gradle 9 otherwise fails when a test task discovers none.
-tasks.withType<AbstractTestTask>().configureEach {
-    failOnNoDiscoveredTests = false
 }
 
 spotless {
