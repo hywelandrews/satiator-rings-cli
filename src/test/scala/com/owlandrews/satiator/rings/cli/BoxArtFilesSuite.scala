@@ -38,16 +38,18 @@ class BoxArtFilesSuite extends FunSuite with TempDirSupport {
     }
   }
 
-  test("BoxArt.open ignores .tga covers, only jpg/jpeg/png are decoded") {
+  test("BoxArt.open decodes .tga covers via the imageio-tga SPI") {
     withTempDir("boxart-files-") { dir =>
       val tgaPath = dir.resolve("GS-9001.tga")
       assert(ImageIO.write(sampleImage(64, 100), "TGA", tgaPath.toFile))
       ImageIO.write(sampleImage(), "png", dir.resolve("MK-81009.png").toFile)
 
-      // `validImageFormats` and the --covers help text list .tga, but only the three
-      // browser-friendly formats are decoded. This pins the current behaviour.
+      // .tga is in validImageFormats and the --covers help text; imageio-tga registers an
+      // ImageIO SPI, so all four advertised formats decode through the same path.
       val loaded = BoxArt.open(dir.toString).unsafeRunSync()
-      assertEquals(loaded.keySet, Set("MK-81009.png"))
+      assertEquals(loaded.keySet, Set("GS-9001.tga", "MK-81009.png"))
+      assertEquals(loaded("GS-9001.tga").getWidth(null), 64)
+      assertEquals(loaded("GS-9001.tga").getHeight(null), 100)
     }
   }
 

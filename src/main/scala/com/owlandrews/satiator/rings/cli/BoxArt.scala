@@ -35,13 +35,14 @@ object BoxArt {
       files <- IO(getFiles(new File(folder), List.empty[File]))
       _ <- IO(
         App.logger
-          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG")
+          .info(s"Found ${files.length} covers, loading in formats JPG / JPEG / PNG / TGA")
       )
     } yield files
       .collect {
         case jpg if jpg.getName.endsWith(".jpg")    => jpg.getName  -> openCover(jpg)
         case jpeg if jpeg.getName.endsWith(".jpeg") => jpeg.getName -> openCover(jpeg)
         case png if png.getName.endsWith(".png")    => png.getName  -> openCover(png)
+        case tga if tga.getName.endsWith(".tga")    => tga.getName  -> openCover(tga)
       }
       .collect { case (name, Some(image)) => name -> image }
       .toMap
