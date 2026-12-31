@@ -1,0 +1,112 @@
+import com.palantir.gradle.gitversion.VersionDetails
+import org.gradle.api.file.DuplicatesStrategy
+import org.gradle.api.tasks.scala.ScalaCompile
+import org.gradle.api.tasks.testing.AbstractTestTask
+
+// *****************************************************************************
+// Build settings
+// *****************************************************************************
+
+plugins {
+    scala
+    application
+    id("com.gradleup.shadow") version "9.6.1"
+    id("com.diffplug.spotless") version "8.12.0"
+    id("com.palantir.git-version") version "5.2.0"
+}
+
+group = "com.owlandrews"
+
+// Replacement for sbt-dynver: `<tag>` on a clean tag, `<tag>_<distance>_<hash>` ahead of one,
+// `0.0.3_<hash>` when there are no tags and `0.0.3_nogit` outside a git checkout.
+// `_` is the separator because the default `+` is not compatible with docker tags.
+val baseVersion = "0.0.3"
+
+val git = runCatching {
+    (extra["versionDetails"] as groovy.lang.Closure<*>).call() as VersionDetails
+}.getOrNull()
+
+val gitVersion = if (git == null) {
+    "${baseVersion}_nogit"
+} else {
+    val lastTag: String? = git.lastTag
+    when {
+        lastTag == null -> "${baseVersion}_${git.gitHash}"
+        git.isCleanTag -> lastTag.removePrefix("v")
+        else -> "${lastTag.removePrefix("v")}_${git.commitDistance}_${git.gitHash}"
+    }
+}
+
+version = gitVersion.replace("+", "_")
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+scala {
+    scalaVersion = "2.13.18"
+}
+
+dependencies {
+    implementation("org.typelevel:cats-core_2.13:2.9.0")
+    implementation("org.typelevel:cats-effect_2.13:3.4.4")
+    implementation("com.monovore:decline_2.13:2.4.1")
+    implementation("com.monovore:decline-effect_2.13:2.4.1")
+    implementation("com.twelvemonkeys.imageio:imageio-tga:3.9.4")
+    implementation("ch.qos.logback:logback-classic:1.4.5")
+    implementation("com.typesafe.scala-logging:scala-logging_2.13:3.9.5")
+
+    testImplementation("org.scalameta:munit_2.13:0.7.29")
+    testImplementation("org.scalameta:munit-scalacheck_2.13:0.7.29")
+}
+
+application {
+    mainClass = "com.owlandrews.satiator.rings.cli.App"
+}
+
+// *****************************************************************************
+// Project settings
+// *****************************************************************************
+
+tasks.withType<ScalaCompile>().configureEach {
+    scalaCompileOptions.additionalParameters = listOf(
+        "-unchecked",
+        "-deprecation",
+        "-language:_",
+        "-encoding",
+        "UTF-8",
+        "-Xlint",
+        // Keep the Java 8 bytecode level the sbt build produced instead of letting Gradle
+        // derive it from the JDK 21 toolchain.
+        "-release:8",
+    )
+}
+
+// The project has no tests yet; Gradle 9 otherwise fails when a test task discovers none.
+tasks.withType<AbstractTestTask>().configureEach {
+    failOnNoDiscoveredTests = false
+}
+
+spotless {
+    scala {
+        scalafmt("2.7.5").configFile(".scalafmt.conf").scalaMajorVersion("2.13")
+    }
+}
+
+// sbt-assembly equivalent: single runnable jar, merging service providers (imageio/spi,
+// slf4j) and discarding module descriptors.
+tasks.shadowJar {
+    archiveFileName = "satiator-rings-cli-assembly.jar"
+    exclude("module-info.class", "META-INF/versions/*/module-info.class")
+    duplicatesStrategy = DuplicatesStrategy.INCLUDE
+    mergeServiceFiles()
+    filesNotMatching("META-INF/services/**") {
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    }
+}
