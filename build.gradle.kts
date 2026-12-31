@@ -20,7 +20,7 @@ plugins {
 group = "com.owlandrews"
 
 // Replacement for sbt-dynver: `<tag>` on a clean tag, `<tag>_<distance>_<hash>` ahead of one,
-// `0.0.3_<hash>` when there are no tags and `0.0.3_nogit` outside a git checkout.
+// `<baseVersion>_<hash>` when there are no tags and `<baseVersion>_nogit` outside a git checkout.
 // `_` is the separator because the default `+` is not compatible with docker tags.
 val baseVersion = "0.0.5"
 
