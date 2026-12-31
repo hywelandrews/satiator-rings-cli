@@ -55,13 +55,13 @@ scala {
 }
 
 dependencies {
-    implementation("org.typelevel:cats-core_2.13:2.9.0")
-    implementation("org.typelevel:cats-effect_2.13:3.4.4")
-    implementation("com.monovore:decline_2.13:2.4.1")
-    implementation("com.monovore:decline-effect_2.13:2.4.1")
-    implementation("com.twelvemonkeys.imageio:imageio-tga:3.9.4")
-    implementation("ch.qos.logback:logback-classic:1.4.5")
-    implementation("com.typesafe.scala-logging:scala-logging_2.13:3.9.5")
+    implementation("org.typelevel:cats-core_2.13:2.13.0")
+    implementation("org.typelevel:cats-effect_2.13:3.7.2")
+    implementation("com.monovore:decline_2.13:2.6.2")
+    implementation("com.monovore:decline-effect_2.13:2.6.2")
+    implementation("com.twelvemonkeys.imageio:imageio-tga:3.15.3")
+    implementation("ch.qos.logback:logback-classic:1.6.10")
+    implementation("com.typesafe.scala-logging:scala-logging_2.13:3.9.6")
 
     testImplementation("org.scalameta:munit_2.13:0.7.29")
     testImplementation("org.scalameta:munit-scalacheck_2.13:0.7.29")
